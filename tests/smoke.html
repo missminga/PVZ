@@ -13,7 +13,7 @@
 <!--
   自动试玩：起一个静态服务器（python3 -m http.server），打开 tests/smoke.html。
   ?level=N   只玩第 N 关
-  ?shot=秒   玩到这么多秒就停手（方便截图）
+  ?shot=秒   玩到这么多秒就停手（方便截图）；再加 &wrong 会在停手前故意选错一次
   结果写在页面底部，最后一行是 RESULT OK / RESULT FAIL n。
 -->
 <iframe id="g"></iframe>
@@ -72,7 +72,12 @@
 
     const deadline = performance.now() + 300000;
     while (!G.state().over && performance.now() < deadline) {
-      if (shotAt && performance.now() - t0 > shotAt) { log(`SHOT ${shotAt / 1000}s 停手`); return "shot"; }
+      if (shotAt && performance.now() - t0 > shotAt) {
+        if (q.has("wrong")) await g.press("f", "i");
+        log(`SHOT ${shotAt / 1000}s 停手`);
+        return "shot";
+      }
+      if (G.state().t < G.state().jamUntil) { await sleep(100); continue; }
       const m = G.state().monsters.filter((m) => m.state === "walk" && !m.targeted).sort((a, b) => a.x - b.x)[0];
       if (m && m.x < 900) await g.press(m.w.i, m.w.f);
       else await sleep(100);
@@ -80,25 +85,57 @@
     const S = G.state();
     check(S.over && S.hearts === 3 && S.defeated === L.goal, `${L.name}：全部拼对，3 颗心通关（赶跑 ${S.defeated}/${L.goal}）`);
     check(/守住啦|全部通关/.test(g.title()), `${L.name}：通关窗口「${g.title()}」`);
+    const acc = S.correct / (S.correct + S.mistakes);
+    const expect = Math.min(S.hearts, acc >= 0.9 ? 3 : acc >= 0.7 ? 2 : 1);
+    check(d.getElementById("ov-stars").textContent === "★".repeat(expect) + "☆".repeat(3 - expect) && /正确率/.test(d.getElementById("ov-text").textContent),
+      `${L.name}：拼对 ${S.correct} 次、选错 ${S.mistakes} 次 → ${expect} 星（${d.getElementById("ov-text").textContent.replace(/\n/g, " / ")}）`);
     const saved = JSON.parse(w.localStorage.getItem("pinyin-guard-v1") || '{"stars":{}}');
-    check(saved.stars[idx] === 3 && saved.unlocked >= Math.min(idx + 2, w.PINYIN_DATA.levels.length), `${L.name}：存档 3 星并解锁下一关`);
+    check(saved.stars[idx] === expect && saved.unlocked >= Math.min(idx + 2, w.PINYIN_DATA.levels.length), `${L.name}：存档 ${expect} 星并解锁下一关`);
   }
 
   const extras = {
-    0: async ({ G, press, msg }) => {
+    0: async ({ d, G, press, msg }) => {
+      const S = () => G.state();
+      const jamLeft = () => S().jamUntil - S().t;
       await press("f", "i");
-      check(/没有「fi」/.test(msg()), `第1关：f + i →「${msg()}」`);
-      const onField = new Set(G.state().monsters.map((m) => m.w.i + m.w.f));
+      check(/没有「fi」/.test(msg()) && /卡住 2 秒/.test(msg()), `第1关：f + i →「${msg()}」`);
+      check(jamLeft() > 1 && jamLeft() <= 2 && d.getElementById("keys-area").classList.contains("jammed") && !d.getElementById("jam").classList.contains("hidden"),
+        `第1关：第 1 次选错，卡住 2 秒，按钮盖上「${d.getElementById("jam").textContent}」`);
+      const m0 = S().monsters.find((m) => m.state === "walk");
+      await press(m0.w.i, m0.w.f);
+      check(S().mistakes === 1 && S().correct === 0 && !m0.targeted, "第1关：卡住时按按钮没反应（不算对也不算错）");
+      check(d.querySelectorAll(".key.hint").length === 0, "第1关：错 1 次不给提示");
+      await waitFor(() => jamLeft() <= 0, 5000);
+      await sleep(100);
+      check(!d.getElementById("keys-area").classList.contains("jammed"), "第1关：2 秒后恢复");
+      const onField = new Set(S().monsters.map((m) => m.w.i + m.w.f));
       const spare = ["ba", "pa", "ma", "bi", "pi", "mi", "bu", "pu", "mu", "fu"].find((s) => !onField.has(s));
       await press(spare[0], spare.slice(1));
-      check(/没有迷糊怪举着它/.test(msg()), `第1关：能拼但场上没有 →「${msg()}」`);
-      // 连错两次后会亮提示
-      await sleep(1800);
-      check(document.getElementById("g").contentDocument.querySelectorAll(".key.hint").length === 2, "第1关：连错两次后，正确的两个按钮亮起提示");
+      check(/没有迷糊怪举着它/.test(msg()) && /卡住 3 秒/.test(msg()), `第1关：连续第 2 次选错 → 卡 3 秒「${msg()}」`);
+      check(d.querySelectorAll(".key.hint").length === 0, "第1关：卡住期间不给提示");
+      await waitFor(() => jamLeft() <= 0, 6000);
+      await sleep(100);
+      const front = S().monsters.filter((m) => m.state === "walk").sort((a, b) => a.x - b.x)[0];
+      const hints = [...d.querySelectorAll(".key.hint")];
+      check(hints.length === 1 && hints[0].classList.contains("i") && hints[0].dataset.v === front.w.i && !/韵母是 [a-zü]/.test(msg()),
+        `第1关：卡完后只亮声母 ${hints.map((b) => b.dataset.v).join(",")}，不说韵母「${msg()}」`);
+      check(/错 2/.test(d.getElementById("hud-progress").textContent), `第1关：顶栏显示错误次数「${d.getElementById("hud-progress").textContent}」`);
+    },
+    1: async ({ G, press, msg }) => {
+      // 子弹还在飞时再拼同一个音，不算错
+      const S = () => G.state();
+      await waitFor(() => S().monsters.some((m) => m.state === "walk" && m.x > 650 && m.x < 900), 30000);
+      const m = S().monsters.filter((m) => m.state === "walk" && m.x > 650 && m.x < 900)[0];
+      await press(m.w.i, m.w.f);
+      if (m.state === "walk" && S().bullets.length) {
+        const before = S().mistakes;
+        await press(m.w.i, m.w.f);
+        check(S().mistakes === before && /已经被打中/.test(msg()), `第2关：子弹还在飞时重复拼「${m.w.py}」不算错「${msg()}」`);
+      } else log("SKIP 第2关：子弹已经打到，没测到重复拼");
     },
     3: async ({ press, msg }) => {
       await press("j", "u");
-      check(/去掉两点/.test(msg()) && /「ü」/.test(msg()), `第4关：j + u →「${msg()}」`);
+      check(/去掉两点/.test(msg()) && /「ü」/.test(msg()) && /卡住 2 秒/.test(msg()), `第4关：j + u →「${msg()}」`);
     },
     4: async ({ d }) => {
       check(!d.querySelector('.key.f[data-v="i"]'), "第5关：没有多余的 i 按钮");
@@ -121,6 +158,25 @@
       const ok = await waitFor(() => G.state().over, 60000);
       check(ok && G.state().hearts === 0, "不操作：怪兽进花园，3 颗心扣完");
       check(/占领/.test(title()), `失败窗口「${title()}」`);
+      return "done";
+    });
+    // 瞎蒙：每次随机点一个声母一个韵母，看能不能混过关
+    await play(0, async ({ d, G, press, title }) => {
+      const I = [...d.querySelectorAll(".key.i")].map((b) => b.dataset.v);
+      const F = [...d.querySelectorAll(".key.f")].map((b) => b.dataset.v);
+      const end = performance.now() + 300000;
+      let lucky = 0;
+      while (!G.state().over && performance.now() < end) {
+        if (G.state().t < G.state().jamUntil) { await sleep(100); continue; }
+        const i = I[Math.floor(Math.random() * I.length)], f = F[Math.floor(Math.random() * F.length)];
+        if (G.state().monsters.some((m) => m.state === "walk" && !m.targeted && m.w.i === i && m.w.f === f)) lucky++;
+        await press(i, f);
+        await sleep(400); // 小孩点得再快也要一点时间
+      }
+      const S = G.state();
+      const saved = JSON.parse(fr.contentWindow.localStorage.getItem("pinyin-guard-v1"));
+      check(S.over && !/守住啦/.test(title()) && saved.unlocked === 1 && S.correct === lucky,
+        `瞎蒙机器人：蒙中 ${lucky} 次（游戏判对 ${S.correct} 次）、选错 ${S.mistakes} 次，结果「${title()}」，解锁到第 ${saved.unlocked} 关（应当不过关）`);
       return "done";
     });
     check(errors.length === 0, `没有 JS 报错 ${errors.join("; ")}`);
