@@ -9,6 +9,10 @@
   const W = 1000, TOP = 50, LANES = 5, LANE_H = 100, H = TOP + LANES * LANE_H;
   const CANNON_X = 72, FENCE_X = 30, SPAWN_X = W + 50, BULLET_SPEED = 900;
   const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif';
+  // 连续第 1、2、3、4 次及以上选错时，铅笔炮卡住的秒数（拼对一次就重新从头算）
+  const JAM_SECONDS = [2, 3, 4, 5];
+  // 正确率低于这个数，就算守住了也不算过关（不解锁下一关）
+  const PASS_ACCURACY = 0.6;
   const COLORS = ["#a66cff", "#ff8a5b", "#4ecdc4", "#ff6fa8", "#6c9bff", "#f5b700", "#7bc96f"];
 
   const $ = (s) => document.querySelector(s);
@@ -118,9 +122,12 @@
       kick: new Array(LANES).fill(0),
       hearts: 3, defeated: 0, escaped: 0, spawned: 0, spawnTimer: 1.5,
       selI: null, selF: null, wrongs: 0, lastLane: -1, nextId: 1,
+      correct: 0, mistakes: 0, jamUntil: 0, jamShown: false,
       paused: false, over: false, endTimer: -1, hurtFlash: 0, t: 0,
     };
     buildKeys();
+    $("#keys-area").classList.remove("jammed");
+    $("#jam").classList.add("hidden");
     setCombo();
     setMsg(L.tip);
     updateHud();
@@ -173,10 +180,11 @@
     const front = walking().sort((a, b) => a.x - b.x)[0];
     if (!front) return;
     clearHints();
+    // 只提示声母，韵母要孩子自己想
     document.querySelector(`.key.i[data-v="${front.w.i}"]`)?.classList.add("hint");
-    document.querySelector(`.key.f[data-v="${front.w.f}"]`)?.classList.add("hint");
     front.flash = 2;
-    setMsg(`小提示：最近的迷糊怪举着「${front.w.py}」，${front.w.py} = ${front.w.i} + ${front.w.f}`, "");
+    say(front.w.h);
+    setMsg(`小提示：先读一读最近的「${front.w.py}」，它的声母是 ${front.w.i}，韵母是什么呢？`, "");
   }
 
   function setCombo(cls = "", text = null) {
@@ -194,9 +202,11 @@
     el.className = "msg " + cls;
   }
 
-  let lockUntil = 0;
+  let debounceUntil = 0;
+  const jammed = () => S && S.t < S.jamUntil;
   function choose(kind, v) {
-    if (!S || S.paused || S.over || performance.now() < lockUntil) return;
+    if (!S || S.paused || S.over || performance.now() < debounceUntil) return;
+    if (jammed()) { sfx.wrong(); shake($("#jam")); return; }
     sfx.tap();
     if (kind === "i") S.selI = S.selI === v ? null : v;
     else S.selF = S.selF === v ? null : v;
@@ -204,7 +214,7 @@
     setCombo();
     if (S.selI && S.selF) {
       const i = S.selI, f = S.selF;
-      lockUntil = performance.now() + 250;
+      debounceUntil = performance.now() + 250;
       evaluate(i, f);
       S.selI = S.selF = null;
       setTimeout(() => { if (S) refreshKeys(); }, 250);
@@ -229,25 +239,56 @@
     const target = walking()
       .filter((m) => !m.targeted && m.w.i === i && m.w.f === f)
       .sort((a, b) => a.x - b.x)[0];
+    if (!target && walking().some((m) => m.targeted && m.w.i === i && m.w.f === f)) {
+      setCombo("ok", `${I} + ${F} → ${wr}`);
+      setMsg("这只已经被打中啦，看看下一只！", "good");
+      return;
+    }
     if (!target) {
       return wrong(`${i} + ${f} 能拼出「${wr}」，可是没有迷糊怪举着它。看清牌子再拼！`, `${I} + ${F} → ${wr}`, "meh");
     }
     target.targeted = true;
     fire(target);
+    S.correct++;
     S.wrongs = 0;
     clearHints();
     setCombo("ok", `${I} + ${F} → ${target.w.py}`);
     setMsg(`拼对啦！${i} — ${f} → ${target.w.py}  发射！`, "good");
   }
 
+  // 选错的惩罚：铅笔炮卡住几秒（键盘锁住，怪兽照走），连续错得越多卡得越久
   function wrong(msg, comboHtml, cls) {
     sfx.wrong();
     S.wrongs++;
-    setCombo("", comboHtml);
-    void $("#combo").offsetWidth; // 让抖动动画能重复播放
+    S.mistakes++;
+    const sec = JAM_SECONDS[Math.min(S.wrongs, JAM_SECONDS.length) - 1];
+    S.jamUntil = S.t + sec;
+    clearHints();
     setCombo(cls, comboHtml);
-    setMsg(msg, "bad");
-    if (S.wrongs >= 2) setTimeout(() => { if (S && !S.over) showHint(); }, 1600);
+    shake($("#combo"));
+    setMsg(`${msg}（铅笔炮卡住 ${sec} 秒）`, "bad");
+    syncJam();
+    updateHud();
+  }
+
+  function shake(el) {
+    el.classList.remove("shake");
+    void el.offsetWidth; // 让抖动动画能重复播放
+    el.classList.add("shake");
+  }
+
+  // 卡住状态同步到界面：盖住按钮、显示倒计时；卡住结束时，连错两次以上给提示
+  function syncJam() {
+    const jam = jammed();
+    if (jam) $("#jam").textContent = `🔧 铅笔炮卡住了… ${Math.ceil(S.jamUntil - S.t)}`;
+    if (jam === S.jamShown) return;
+    S.jamShown = jam;
+    $("#keys-area").classList.toggle("jammed", jam);
+    $("#jam").classList.toggle("hidden", !jam);
+    if (!jam) {
+      setCombo();
+      if (S.wrongs >= 2 && !S.over) showHint();
+    }
   }
 
   function fire(m) {
@@ -283,7 +324,7 @@
   function updateHud() {
     $("#hud-level").textContent = S.L.name;
     $("#hud-hearts").textContent = "❤️".repeat(Math.max(S.hearts, 0)) + "🤍".repeat(3 - Math.max(S.hearts, 0));
-    $("#hud-progress").textContent = `赶跑 ${S.defeated}/${S.L.goal}`;
+    $("#hud-progress").textContent = `赶跑 ${S.defeated}/${S.L.goal} · 错 ${S.mistakes}`;
     $("#btn-sound").classList.toggle("off", !save.sound);
     $("#btn-voice").classList.toggle("off", !save.voice);
   }
@@ -291,22 +332,34 @@
   // ---------- 结束 ----------
   function finish() {
     S.over = true;
-    const win = S.hearts > 0;
+    const tries = S.correct + S.mistakes;
+    const acc = tries ? S.correct / tries : 1;
+    const win = S.hearts > 0 && acc >= PASS_ACCURACY;
+    const accStars = acc >= 0.9 ? 3 : acc >= 0.7 ? 2 : 1;
+    const accLine = `正确率 ${Math.round(acc * 100)}%（拼对 ${S.correct} 次，选错 ${S.mistakes} 次）`;
     if (win) {
       sfx.win();
-      const stars = S.hearts;
+      // 星星看两样：剩几颗心、正确率（≥90% 3 星，≥70% 2 星，其余 1 星），取较少的
+      const stars = Math.min(S.hearts, accStars);
       save.stars[S.idx] = Math.max(save.stars[S.idx] || 0, stars);
       save.unlocked = Math.max(save.unlocked, Math.min(S.idx + 2, D.levels.length));
       persist();
       const last = S.idx === D.levels.length - 1;
       showOverlay(last ? "🏆 全部通关！" : "🎉 守住啦！", "★".repeat(stars) + "☆".repeat(3 - stars),
-        `赶跑了 ${S.defeated} 只迷糊怪。`, [
+        `赶跑了 ${S.defeated} 只迷糊怪。\n${accLine}` + (accStars < S.hearts ? "\n少瞎蒙、看清再拼，就能拿更多星星！" : ""), [
           ...(last ? [] : [["下一关 ▶", () => startLevel(S.idx + 1), true]]),
           ["再玩一次", () => startLevel(S.idx)],
           ["选关", toMenu],
         ]);
+    } else if (S.hearts > 0) {
+      sfx.wrong();
+      showOverlay("😅 守住了，可是蒙得太多", "",
+        `${accLine}\n正确率要到 ${Math.round(PASS_ACCURACY * 100)}% 才算过关。先读一读牌子，再找声母和韵母！`, [
+          ["再试一次", () => startLevel(S.idx), true],
+          ["选关", toMenu],
+        ]);
     } else {
-      showOverlay("😵 花园被占领了", "", "别灰心，看清牌子上的拼音，先找声母，再找韵母！", [
+      showOverlay("😵 花园被占领了", "", `别灰心，看清牌子上的拼音，先找声母，再找韵母！\n${accLine}`, [
         ["再试一次", () => startLevel(S.idx), true],
         ["选关", toMenu],
       ]);
@@ -381,6 +434,7 @@
     S.floats = S.floats.filter((f) => f.life > 0);
     for (let l = 0; l < LANES; l++) S.kick[l] = Math.max(0, S.kick[l] - dt * 5);
     S.hurtFlash = Math.max(0, S.hurtFlash - dt);
+    syncJam();
 
     if (!S.over && S.endTimer < 0) {
       const done = S.spawned >= S.L.goal && walking().length === 0 && S.bullets.length === 0;
@@ -433,7 +487,8 @@
 
   // 铅笔炮
   function drawCannon(lane) {
-    const y = laneY(lane) + 6, x = CANNON_X - S.kick[lane] * 10;
+    const jam = S.t < S.jamUntil;
+    const y = laneY(lane) + 6, x = CANNON_X - S.kick[lane] * 10 + (jam ? Math.sin(S.t * 45 + lane) * 1.8 : 0);
     ctx.save();
     ctx.translate(x, y);
     // 轮子
@@ -450,6 +505,18 @@
     ctx.beginPath(); ctx.moveTo(16, -13); ctx.lineTo(40, 0); ctx.lineTo(16, 13); ctx.closePath(); ctx.fill();
     ctx.fillStyle = "#444";
     ctx.beginPath(); ctx.moveTo(32, -4.5); ctx.lineTo(40, 0); ctx.lineTo(32, 4.5); ctx.closePath(); ctx.fill();
+    if (jam) {
+      // 卡住了：灰一层，笔尖冒烟
+      ctx.fillStyle = "rgba(90,90,90,.35)";
+      ctx.fillRect(-48, -13, 88, 26);
+      for (let k = 0; k < 3; k++) {
+        const p = (S.t * 1.3 + k / 3 + lane * 0.17) % 1;
+        ctx.globalAlpha = 0.7 * (1 - p);
+        ctx.fillStyle = "#8d8d8d";
+        ctx.beginPath(); ctx.arc(40 + p * 12, -10 - p * 34, 5 + p * 9, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     ctx.restore();
   }
 
@@ -568,9 +635,14 @@
   let last = performance.now();
   function step() {
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
+    // 按实际经过的时间推进（最多补 0.25 秒），每小步不超过 0.05 秒，免得子弹穿过怪兽
+    let left = Math.min(0.25, Math.max(0, now - last) / 1000);
     last = now;
-    if (S && !S.paused && !S.over) update(dt);
+    while (left > 0 && S && !S.paused && !S.over) {
+      const dt = Math.min(0.05, left);
+      update(dt);
+      left -= dt;
+    }
     if (S) draw();
   }
   function frame() {

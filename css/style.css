@@ -28,6 +28,7 @@ button { font-family: inherit; cursor: pointer; }
 #menu { text-align: center; padding-top: 24px; }
 #menu h1 { font-size: 44px; margin: 8px 0; letter-spacing: 2px; }
 .lead { font-size: 20px; line-height: 1.7; margin: 8px 0 24px; }
+.lead small { font-size: 16px; color: #a0522d; }
 .levels {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 14px; margin: 0 auto 24px;
@@ -78,7 +79,8 @@ button { font-family: inherit; cursor: pointer; }
 .combo .f { color: var(--c-f); }
 .combo .q { color: #c8b9a0; }
 .combo.ok { border-color: var(--ok); border-style: solid; }
-.combo.bad { border-color: #c0392b; border-style: solid; animation: shake .35s; }
+.combo.bad { border-color: #c0392b; border-style: solid; }
+.shake { animation: shake .35s; }
 .combo.meh { border-color: #f2a33a; border-style: solid; }
 .clear { border: 2px solid #d8c49a; background: #fff8e6; border-radius: 12px; font-size: 16px; padding: 10px 12px; }
 @keyframes shake {
@@ -97,6 +99,16 @@ button { font-family: inherit; cursor: pointer; }
 .key.sel.i { background: var(--c-i); color: #fff; }
 .key.sel.f { background: var(--c-f); color: #fff; }
 .key.hint { animation: pulse 0.9s infinite; }
+
+/* 选错后铅笔炮卡住：按钮变灰，盖一层倒计时 */
+.keys-area { position: relative; }
+.keys-area.jammed .key { opacity: .3; filter: grayscale(1); }
+.jam {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 30px; font-weight: 700; color: #7a5a2a;
+  background: rgba(253, 246, 227, .55); border-radius: 14px;
+  pointer-events: none; /* 点击照样落到按钮上，由游戏发出"卡住"的提示音 */
+}
 @keyframes pulse { 50% { transform: scale(1.12); background: #fff3b0; } }
 
 /* 弹窗 */
@@ -109,7 +121,7 @@ button { font-family: inherit; cursor: pointer; }
   max-width: 460px; width: 100%; box-shadow: 0 8px 0 #c9b27a;
 }
 .card h2 { font-size: 32px; margin: 4px 0 8px; }
-.card p { font-size: 18px; line-height: 1.6; }
+.card p { font-size: 18px; line-height: 1.6; white-space: pre-line; }
 .ov-stars { font-size: 44px; letter-spacing: 6px; }
 .ov-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .ov-btns button {
