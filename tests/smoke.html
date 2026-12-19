@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>拼音小卫士 · 自动试玩</title>
+<style>
+  body { margin: 0; font: 14px monospace; }
+  iframe { width: 1040px; height: 1100px; border: 0; display: block; }
+  #log { white-space: pre-wrap; padding: 8px; }
+</style>
+</head>
+<body>
+<!--
+  自动试玩：起一个静态服务器（python3 -m http.server），打开 tests/smoke.html。
+  ?level=N   只玩第 N 关
+  ?shot=秒   玩到这么多秒就停手（方便截图）
+  结果写在页面底部，最后一行是 RESULT OK / RESULT FAIL n。
+-->
+<iframe id="g"></iframe>
+<pre id="log">RUNNING</pre>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const shotAt = q.has("shot") ? Number(q.get("shot")) * 1000 : 0;
+  const only = q.has("level") ? Number(q.get("level")) - 1 : null;
+  const lines = [];
+  let fails = 0;
+  const errors = [];
+  const log = (s) => { lines.push(s); document.getElementById("log").textContent = lines.join("\n"); };
+  const check = (ok, what) => { if (!ok) fails++; log(`${ok ? "PASS" : "FAIL"} ${what}`); };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const t0 = performance.now();
+  const fr = document.getElementById("g");
+
+  // 用给定存档重新打开游戏，返回这一次加载的 window / document / 调试接口
+  async function open(saveObj) {
+    localStorage.setItem("pinyin-guard-v1", JSON.stringify(Object.assign({ sound: false, voice: false }, saveObj)));
+    const loaded = new Promise((r) => fr.addEventListener("load", r, { once: true }));
+    fr.src = "../index.html?t=" + Math.random();
+    await loaded;
+    const w = fr.contentWindow, d = fr.contentDocument;
+    w.addEventListener("error", (e) => errors.push(e.message));
+    return {
+      w, d, G: w.__pinyinGuard,
+      msg: () => d.getElementById("msg").textContent,
+      title: () => d.getElementById("ov-title").textContent,
+      press: async (i, f) => {
+        d.querySelector(`.key.i[data-v="${i}"]`).click(); await sleep(60);
+        d.querySelector(`.key.f[data-v="${f}"]`).click(); await sleep(320);
+      },
+    };
+  }
+  const waitFor = async (fn, ms = 20000) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) { if (fn()) return true; await sleep(50); }
+    return false;
+  };
+
+  // 打一关：extra 先做点额外检查；返回 "done" 就不再正常打
+  async function play(idx, extra) {
+    const g = await open({ unlocked: idx + 1, stars: {} });
+    const { w, d, G } = g;
+    const L = w.PINYIN_DATA.levels[idx];
+    d.querySelectorAll(".level-btn")[idx].click();
+    check(G.state() && G.state().idx === idx, `${L.name}：进入关卡`);
+    const shownI = [...d.querySelectorAll(".key.i")].map((b) => b.dataset.v);
+    const shownF = [...d.querySelectorAll(".key.f")].map((b) => b.dataset.v);
+    check(L.words.every((x) => shownI.includes(x.i) && shownF.includes(x.f)),
+      `${L.name}：需要的按钮都在（声母 ${shownI.join(" ")}｜韵母 ${shownF.join(" ")}）`);
+    check(await waitFor(() => G.state().monsters.some((m) => m.state === "walk")), `${L.name}：迷糊怪出现了`);
+    if (extra && (await extra(g)) === "done") return;
+
+    const deadline = performance.now() + 300000;
+    while (!G.state().over && performance.now() < deadline) {
+      if (shotAt && performance.now() - t0 > shotAt) { log(`SHOT ${shotAt / 1000}s 停手`); return "shot"; }
+      const m = G.state().monsters.filter((m) => m.state === "walk" && !m.targeted).sort((a, b) => a.x - b.x)[0];
+      if (m && m.x < 900) await g.press(m.w.i, m.w.f);
+      else await sleep(100);
+    }
+    const S = G.state();
+    check(S.over && S.hearts === 3 && S.defeated === L.goal, `${L.name}：全部拼对，3 颗心通关（赶跑 ${S.defeated}/${L.goal}）`);
+    check(/守住啦|全部通关/.test(g.title()), `${L.name}：通关窗口「${g.title()}」`);
+    const saved = JSON.parse(w.localStorage.getItem("pinyin-guard-v1") || '{"stars":{}}');
+    check(saved.stars[idx] === 3 && saved.unlocked >= Math.min(idx + 2, w.PINYIN_DATA.levels.length), `${L.name}：存档 3 星并解锁下一关`);
+  }
+
+  const extras = {
+    0: async ({ G, press, msg }) => {
+      await press("f", "i");
+      check(/没有「fi」/.test(msg()), `第1关：f + i →「${msg()}」`);
+      const onField = new Set(G.state().monsters.map((m) => m.w.i + m.w.f));
+      const spare = ["ba", "pa", "ma", "bi", "pi", "mi", "bu", "pu", "mu", "fu"].find((s) => !onField.has(s));
+      await press(spare[0], spare.slice(1));
+      check(/没有迷糊怪举着它/.test(msg()), `第1关：能拼但场上没有 →「${msg()}」`);
+      // 连错两次后会亮提示
+      await sleep(1800);
+      check(document.getElementById("g").contentDocument.querySelectorAll(".key.hint").length === 2, "第1关：连错两次后，正确的两个按钮亮起提示");
+    },
+    3: async ({ press, msg }) => {
+      await press("j", "u");
+      check(/去掉两点/.test(msg()) && /「ü」/.test(msg()), `第4关：j + u →「${msg()}」`);
+    },
+    4: async ({ d }) => {
+      check(!d.querySelector('.key.f[data-v="i"]'), "第5关：没有多余的 i 按钮");
+    },
+  };
+
+  if (shotAt) {
+    await play(only ?? 0, null);
+  } else {
+    const g = await open({});
+    check(g.d.querySelectorAll(".level-btn").length === g.w.PINYIN_DATA.levels.length, "选关页显示全部关卡");
+    check(g.d.querySelectorAll(".level-btn:not([disabled])").length === 1, "新存档只解锁第 1 关");
+    const list = only !== null ? [only] : g.w.PINYIN_DATA.levels.map((_, k) => k);
+    for (const idx of list) await play(idx, extras[idx]);
+
+    // 输的情况：不操作，让怪兽跑得飞快
+    await play(0, async ({ G, title }) => {
+      G.state().L = Object.assign({}, G.state().L, { speed: 400 });
+      G.state().monsters.forEach((m) => (m.speed = 400));
+      const ok = await waitFor(() => G.state().over, 60000);
+      check(ok && G.state().hearts === 0, "不操作：怪兽进花园，3 颗心扣完");
+      check(/占领/.test(title()), `失败窗口「${title()}」`);
+      return "done";
+    });
+    check(errors.length === 0, `没有 JS 报错 ${errors.join("; ")}`);
+    log(fails ? `RESULT FAIL ${fails}` : "RESULT OK");
+  }
+})().catch((e) => { document.getElementById("log").textContent += "\nRESULT CRASH " + e.stack; });
+</script>
+</body>
+</html>

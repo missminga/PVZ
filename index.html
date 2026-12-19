@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>拼音小卫士</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="app">
+
+  <!-- 选关 -->
+  <section id="menu" class="screen active">
+    <h1>✏️ 拼音小卫士</h1>
+    <p class="lead">迷糊怪举着拼音牌子来抢花园啦！<br>选对 <b class="c-i">声母</b> 和 <b class="c-f">韵母</b>，铅笔炮就会发射，把它们赶跑。</p>
+    <div id="levels" class="levels"></div>
+    <div class="menu-foot">
+      <label><input type="checkbox" id="opt-hard"> 挑战模式：牌子上只写汉字，点怪兽听读音</label>
+      <button id="unlock-all" class="link">家长：解锁全部关卡</button>
+    </div>
+  </section>
+
+  <!-- 游戏 -->
+  <section id="game" class="screen">
+    <header class="hud">
+      <button id="btn-menu" class="hud-btn" title="选关">☰</button>
+      <span id="hud-level" class="hud-level"></span>
+      <span id="hud-hearts" class="hud-hearts"></span>
+      <span id="hud-progress" class="hud-progress"></span>
+      <button id="btn-voice" class="hud-btn" title="朗读汉字">🗣️</button>
+      <button id="btn-sound" class="hud-btn" title="音效">🔔</button>
+      <button id="btn-pause" class="hud-btn" title="暂停">⏸</button>
+    </header>
+    <div class="field-wrap"><canvas id="field" width="1000" height="550"></canvas></div>
+    <div class="pad">
+      <div id="msg" class="msg"></div>
+      <div class="combo-row">
+        <div id="combo" class="combo"></div>
+        <button id="btn-clear" class="clear" title="重选">↺ 重选</button>
+      </div>
+      <div class="row-label c-i">声母</div>
+      <div id="row-i" class="keys"></div>
+      <div class="row-label c-f">韵母</div>
+      <div id="row-f" class="keys"></div>
+    </div>
+  </section>
+
+  <!-- 暂停 / 结算 -->
+  <div id="overlay" class="overlay hidden">
+    <div class="card">
+      <h2 id="ov-title"></h2>
+      <div id="ov-stars" class="ov-stars"></div>
+      <p id="ov-text"></p>
+      <div id="ov-btns" class="ov-btns"></div>
+    </div>
+  </div>
+</main>
+<script src="js/data.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
